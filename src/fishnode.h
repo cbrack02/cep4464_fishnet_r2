@@ -54,6 +54,7 @@ typedef struct arp_entry {
     void* param;
     struct arp_entry *next;
     event monitor;
+    int retries;
 }arp_entry_t;
 struct arp_cb {
     arp_resolution_cb cb;

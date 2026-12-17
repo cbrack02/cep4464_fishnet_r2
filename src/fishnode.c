@@ -70,7 +70,11 @@ static void keyboard_callback(char *line)
 arp_entry_t *arp_cache = NULL;
 int my_fish_l2_send(void *l3frame, fnaddr_t next_hop, int len, uint8_t l2_proto)
 {
+   if (len < 0 || len > MTU - (int)sizeof(struct l2header))
+      return -1;
    void* l2frame = malloc(MTU);
+   if (l2frame == NULL)
+      return -1;
    struct l2header* l2head = l2frame;
    l2head -> src = fish_getl2address();
    l2head -> proto = l2_proto;
@@ -85,9 +89,11 @@ int my_fish_l2_send(void *l3frame, fnaddr_t next_hop, int len, uint8_t l2_proto)
 void my_arp_cb(fn_l2addr_t l2addr, void* frame)
 {
    struct l2header* l2head = frame;
-   l2head -> dest = l2addr;
-   l2head -> checksum = in_cksum(l2head,htons(l2head -> length));
-   fish_l1_send(frame);
+   if (FNL2_VALID(l2addr)) {
+      l2head -> dest = l2addr;
+      l2head -> checksum = in_cksum(l2head,ntohs(l2head -> length));
+      fish_l1_send(frame);
+   }
    free(l2head);
 }
 
@@ -127,8 +133,8 @@ void my_arp_received(void *l2frame)
    struct arpheader* arphead = (struct arpheader*)((uint8_t*) l2frame + sizeof(struct l2header));
    switch(ntohl(arphead -> type)) {
       case REQUEST:
-         (*fish_arp.add_arp_entry)(arphead -> l2, arphead -> queried_l3,EXPIRE_TIME);
-         my_send_arp_response(l2head -> src, arphead -> queried_l3);
+         if (arphead -> queried_l3 == fish_getaddress())
+            my_send_arp_response(l2head -> src, arphead -> queried_l3);
          break;
       case RESPONSE:
          (*fish_arp.add_arp_entry)(arphead -> l2, arphead -> queried_l3,EXPIRE_TIME);
@@ -174,93 +180,121 @@ void my_send_arp_response(fn_l2addr_t l2addr, fnaddr_t l3addr)
    free(l2frame);
 }
 
-void my_add_arp_entry(fn_l2addr_t l2addr, fnaddr_t addr, int timeout)
+static void complete_arp_callbacks(struct arp_entry *entry, fn_l2addr_t addr)
 {
-   fish_debug(5,"adding ARP entry %s->%s\n",fnl2_ntoa(l2addr),fn_ntoa(addr));
-   struct arp_entry* entry = find_arp_entry(addr);
-   struct arp_cb* callback;
-   if (entry == NULL) {
-      return;
-   }
-   entry -> l2 = l2addr;
-   entry -> state = RESOLVED;
-   entry -> expire = timeout + time(NULL);
-   if (entry -> monitor != 0) {
-      fish_cancelevent(entry -> monitor);
-   }
-   entry -> monitor = 0;
-   while (entry ->cb != NULL) {
-      callback = entry -> cb;
-      entry -> cb = callback -> next;
-      (*callback -> cb)(entry -> l2,callback -> packet);
+   struct arp_cb *pending = entry->cb;
+   entry->cb = NULL;
+   while (pending != NULL) {
+      struct arp_cb *next = pending->next;
+      pending->cb(addr, pending->packet);
+      free(pending);
+      pending = next;
    }
 }
 
-void arp_invalidate_entry(void* param)
+struct arp_entry* find_arp_entry(fnaddr_t addr)
 {
-   struct arp_entry* entry = param;
-   struct arp_entry* prev = find_arp_entry(entry -> l3);
-   if (prev == NULL) {
-      free(prev);
-   }
-   prev -> next = entry -> next;
-   if (entry -> monitor != 0) {
-      fish_cancelevent(entry -> monitor);
-   }
-   free(entry);
-}
-
-struct arp_entry* find_arp_entry(fnaddr_t addr) {
-   struct arp_entry* curr = arp_cache;
-   while (curr != NULL && curr -> l3 != addr) {
-      curr = curr -> next;
-   }
+   struct arp_entry *curr = arp_cache;
+   while (curr != NULL && curr->l3 != addr)
+      curr = curr->next;
    return curr;
 }
 
-void arp_process(struct arp_entry* entry) {
-   if (entry != NULL && entry -> state != RESOLVED) {
-      entry -> state = DOWN;
-         (*fish_arp.send_arp_request)(entry -> l3);
+void arp_invalidate_entry(void *param)
+{
+   struct arp_entry *entry = param;
+   struct arp_entry **link = &arp_cache;
+   while (*link != NULL && *link != entry)
+      link = &(*link)->next;
+   if (*link == NULL)
+      return;
+   *link = entry->next;
+   if (entry->monitor)
+      fish_cancelevent(entry->monitor);
+   free(entry);
+}
+
+void my_add_arp_entry(fn_l2addr_t l2addr, fnaddr_t addr, int timeout)
+{
+   struct arp_entry *entry = find_arp_entry(addr);
+   if (entry == NULL) {
+      entry = calloc(1, sizeof(*entry));
+      if (entry == NULL)
+         return;
+      entry->l3 = addr;
+      entry->next = arp_cache;
+      arp_cache = entry;
    }
+   if (entry->monitor)
+      fish_cancelevent(entry->monitor);
+   entry->monitor = 0;
+   entry->l2 = l2addr;
+   entry->state = RESOLVED;
+   entry->expire = time(NULL) + timeout;
+   complete_arp_callbacks(entry, l2addr);
+}
+
+static void arp_retry(void *param)
+{
+   struct arp_entry *entry = param;
+   entry->monitor = 0;
+   if (entry->retries >= 4) {
+      fn_l2addr_t invalid = {0};
+      struct arp_cb *pending = entry->cb;
+      entry->cb = NULL;
+      arp_invalidate_entry(entry);
+      while (pending != NULL) {
+         struct arp_cb *next = pending->next;
+         pending->cb(invalid, pending->packet);
+         free(pending);
+         pending = next;
+      }
+      return;
+   }
+   entry->retries++;
+   fish_arp.send_arp_request(entry->l3);
+   entry->monitor = fish_scheduleevent(2500, arp_retry, entry);
 }
 
 void my_resolve_fnaddr(fnaddr_t addr, arp_resolution_cb cb, void *param)
 {
-   struct ACParam* test = param;
-   struct arp_cb* cb_data;
-   if (addr == htonl(ALL_NEIGHBORS)) {
-      (*cb)(ALL_L2_NEIGHBORS,param);
+   if (addr == ALL_NEIGHBORS) {
+      cb(ALL_L2_NEIGHBORS, param);
+      return;
    }
-   else {
-      struct arp_entry* entry = find_arp_entry(addr);
-      if (entry == NULL || entry -> state != RESOLVED) {
-         if (entry == NULL) {
-            entry = malloc(sizeof(struct arp_entry));
-            memset(entry, 0, sizeof(struct arp_entry));
-            entry -> next = arp_cache;
-            arp_cache = entry;
-            entry -> l3 = addr;
-            entry -> l2 = test -> l2;
-            entry -> state = DOWN;
-            entry -> param = param;
-         }
-         cb_data = malloc(sizeof(struct arp_cb));
-         cb_data -> cb = cb;
-         cb_data -> packet = param;
-         cb_data -> next = entry -> cb;
-         if (cb_data -> next == NULL) {
-            arp_process(entry);
-            (*cb)(entry->l2,param);
-         }
-      }
-      else {
-         (*cb)(entry->l2,param);
-      }
+   struct arp_entry *entry = find_arp_entry(addr);
+   if (entry != NULL && entry->state == RESOLVED && entry->expire > time(NULL)) {
+      cb(entry->l2, param);
+      return;
    }
-   
-   //if we can't find address, initiate arp lookup (my_send_arp_request with broadcast) and make a new arp node
+   if (entry == NULL) {
+      entry = calloc(1, sizeof(*entry));
+      if (entry == NULL) {
+         fn_l2addr_t invalid = {0};
+         cb(invalid, param);
+         return;
+      }
+      entry->l3 = addr;
+      entry->next = arp_cache;
+      arp_cache = entry;
+   }
+   struct arp_cb *pending = malloc(sizeof(*pending));
+   if (pending == NULL) {
+      fn_l2addr_t invalid = {0};
+      cb(invalid, param);
+      return;
+   }
+   pending->cb = cb;
+   pending->packet = param;
+   pending->next = entry->cb;
+   entry->cb = pending;
+   if (entry->state != INCOMPLETE) {
+      entry->state = INCOMPLETE;
+      entry->retries = 0;
+      arp_retry(entry);
+   }
 }
+
 #endif
 
 #ifdef L3_IMPL
@@ -419,9 +453,15 @@ int main(int argc, char **argv)
 
 	printf("Fishnode exiting cleanly.\n");
 
+#ifdef L2_IMPL
+   while (arp_cache != NULL) {
+      struct arp_entry *entry = arp_cache;
+      fn_l2addr_t invalid = {0};
+      complete_arp_callbacks(entry, invalid);
+      arp_invalidate_entry(entry);
+   }
+#endif
    fishnet_cleanup();
-
-   // Cleanup your data structures here
 
 	return 0;
 }
