@@ -1,10 +1,10 @@
 #include "fish.h"
-#include "fishnode.h"
 #include <assert.h>
 #include <signal.h>
 #include <string.h>
 
 #define DEBUG
+
 static int noprompt = 0;
 
 void sigint_handler(int sig)
@@ -67,53 +67,11 @@ static void keyboard_callback(char *line)
 #ifdef L2_IMPL
 int my_fish_l2_send(void *l3frame, fnaddr_t next_hop, int len, uint8_t l2_proto)
 {
-   struct l2header {
-      fn_l2addr_t dest;
-      fn_l2addr_t src;
-      uint16_t checksum;
-      uint16_t length;
-      enum l2_protocol proto;
-   };
-   void* l2frame = malloc(len + sizeof(struct l2header));
-   struct l2header* frame_header = l2frame;
-   arp_resolution_cb
-   frame_header -> src = fish_getaddress();
-   void* l3frame_new = (uint8_t*)l2frame + sizeof(struct l2header);
-   memcpy(l3frame_new,l3frame,len);
-   frame_header -> checksum = in_cksum(l2frame,)
    return 0;
 }
 
 int my_fishnode_l2_receive(void *l2frame)
 {
-
-   fn_l2addr_t *dest = l2frame;
-   fn_l2addr_t *src = (uint8_t*)l2frame + 6;
-   uint16_t* checksum = (uint8_t*)l2frame + 12;
-   uint16_t* length = (uint8_t*)l2frame + 14;
-   enum l3_protocol proto =  (uint8_t*)l2frame + 15;
-   uint16_t checksum_calc = in_cksum(l2frame,length);
-   fnaddr_t my_addr = fish_getaddress();
-   if (checksum_calc != checksum) {
-      //invalid checksum, drop packet.
-      return 0;
-   }
-   if (FNL2_EQ(dest,my_addr) || FNL2_EQ(dest,ALL_L2_NEIGHBORS)) {
-      //data is not for me, drop packet.
-      return 0;
-   }
-   switch(l3_protocol){
-      case FISHNET:
-         break;
-      case ARP:
-         break;
-      case NEIGHBOR:
-         break;
-      case DVR:
-         break;
-      default:
-         break;
-   }
    return 0;
 }
 
@@ -127,7 +85,6 @@ void my_send_arp_request(fnaddr_t l3addr)
 
 void my_add_arp_entry(fn_l2addr_t l2addr, fnaddr_t addr, int timeout)
 {
-
 }
 
 void my_resolve_fnaddr(fnaddr_t addr, arp_resolution_cb cb, void *param)
