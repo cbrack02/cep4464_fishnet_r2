@@ -303,7 +303,7 @@ void my_resolve_fnaddr(fnaddr_t addr, arp_resolution_cb cb, void *param)
 #endif
 
 #ifdef L3_IMPL
-int my_fishnode_l3_receive(void *l3frame, int len)
+int my_fishnode_l3_receive(void *l3frame, int len, uint8_t protocol)
 {
    return 0;
 }
@@ -320,7 +320,7 @@ int my_fish_l3_forward(void *l3frame, int len)
 }
 
 // Callback to broadcast DV advertisement
-void my_timed_event(void*)
+void my_timed_event(void *param)
 {
 }
 

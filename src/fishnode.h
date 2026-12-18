@@ -11,6 +11,18 @@ void my_resolve_fnaddr(fnaddr_t addr, arp_resolution_cb cb, void *param);
 void my_arp_cb(fn_l2addr_t l2addr, void* l2frame);
 struct arp_entry* find_arp_entry(fnaddr_t addr);
 void arp_invalidate_entry(void* entry);
+
+/* L3 packet handling and forwarding-table hooks. */
+int my_fishnode_l3_receive(void *l3frame, int len, uint8_t protocol);
+int my_fish_l3_send(void *l4frame, int len, fnaddr_t dst_addr,
+                    uint8_t proto, uint8_t ttl);
+int my_fish_l3_forward(void *l3frame, int len);
+void my_timed_event(void *param);
+void *my_add_fwtable_entry(fnaddr_t dst, int prefix_length, fnaddr_t next_hop,
+                           int metric, char type, void *user_data);
+void *my_remove_fwtable_entry(void *route_key);
+int my_update_fwtable_metric(void *route_key, int new_metric);
+fnaddr_t my_longest_prefix_match(fnaddr_t addr);
 enum l2_protocol:uint8_t {
     FISHNET = 1,
     ARP = 2,
