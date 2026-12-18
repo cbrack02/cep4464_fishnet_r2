@@ -46,7 +46,7 @@ TEST_BUILTIN ?= 0
 TEST_HEAD ?=
 TEST_ADDR ?= 1
 
-.PHONY: all test test-l2 test-l3 clean
+.PHONY: all test test-l2 test-l3 test-arp-callback clean
 all: $(TARGET)
 
 $(TARGET): fishnode.c fish.h fishnode.h smartalloc.c smartalloc.h $(LIBFISH) Makefile
@@ -92,6 +92,14 @@ test-l2:
 
 test-l3:
 	$(MAKE) test TESTS="$(L3_TESTS)"
+
+# This focused test uses the GNU linker wrapper available on Linux.
+test-arp-callback:
+	@set -eu; binary=$$(mktemp); trap 'rm -f "$$binary"' EXIT; \
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(OSINC) $(OSDEF) -DL2_IMPL \
+		-Wl,--wrap=fish_l1_send $(LDFLAGS) -o "$$binary" \
+		../tests/arp_callback_test.c smartalloc.c $(LIBFISH) $(OSLIB) $(LDLIBS); \
+	"$$binary"
 
 clean:
 	rm -f fishnode-* *.o

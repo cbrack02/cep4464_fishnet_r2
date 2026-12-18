@@ -93,6 +93,11 @@ void my_arp_cb(fn_l2addr_t l2addr, void* frame)
       l2head -> dest = l2addr;
       l2head -> checksum = in_cksum(l2head,ntohs(l2head -> length));
       fish_l1_send(frame);
+   } else if (l2head->proto == FISHNET &&
+              ntohs(l2head->length) >= sizeof(*l2head) + sizeof(struct fishheader)) {
+      void *l3frame = (uint8_t *)frame + sizeof(*l2head);
+      int l3len = ntohs(l2head->length) - sizeof(*l2head);
+      fish_fcmp.send_fcmp_response(l3frame, l3len, 3); /* Host Unreachable */
    }
    free(l2head);
 }
