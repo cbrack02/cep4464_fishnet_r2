@@ -629,6 +629,11 @@ int main(int argc, char **argv)
    }
 #endif
 #ifdef L3_IMPL
+   while (broadcast_list != NULL) {
+      struct seen_packet *entry = broadcast_list;
+      broadcast_list = entry->next;
+      free(entry);
+   }
    cleanup_fwtable();
 #endif
    fishnet_cleanup();
