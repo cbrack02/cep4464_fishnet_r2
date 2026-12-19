@@ -23,17 +23,17 @@ void *my_add_fwtable_entry(fnaddr_t dst, int prefix_length, fnaddr_t next_hop,
 void *my_remove_fwtable_entry(void *route_key);
 int my_update_fwtable_metric(void *route_key, int new_metric);
 fnaddr_t my_longest_prefix_match(fnaddr_t addr);
-enum l2_protocol:uint8_t {
+enum l2_protocol {
     FISHNET = 1,
     ARP = 2,
     NEIGHBOR = 3,
     DVR = 4
  };
-enum arp_type:uint32_t {
+enum arp_type {
     REQUEST = 1,
     RESPONSE = 2
  };
-enum arp_state:uint16_t {
+enum arp_state {
     RESOLVED = 1,
     INCOMPLETE = 2,
     DOWN = 3
@@ -43,7 +43,7 @@ struct __attribute__((packed))l2header {
     fn_l2addr_t src;
     uint16_t checksum;
     uint16_t length;
-    enum l2_protocol proto;
+    uint8_t proto;
 };
 struct __attribute__((packed))fishheader{
     uint8_t ttl;
@@ -53,7 +53,7 @@ struct __attribute__((packed))fishheader{
     fnaddr_t dest;
 };
 struct __attribute__((packed))arpheader {
-    enum arp_type type;
+    uint32_t type;
     fnaddr_t queried_l3;
     fn_l2addr_t l2;
 };
@@ -61,7 +61,7 @@ typedef struct arp_entry {
     fn_l2addr_t l2;
     fnaddr_t l3;
     time_t expire;
-    enum arp_state state;
+    uint16_t state;
     struct arp_cb* cb;
     void* param;
     struct arp_entry *next;
@@ -84,6 +84,20 @@ struct ACParam {
     int addit;
     fnaddr_t qL3;
     int schedule;
+};
+struct seen_packet {
+    fnaddr_t source;
+    uint32_t packet_id;
+    struct seen_packet *next;
+};
+struct fw_table_entry {
+    fnaddr_t prefix_dest;
+    uint32_t prefix_length;
+    fnaddr_t next_hop;
+    uint32_t metric;
+    char type;
+    void* user_data;
+    struct fw_table_entry *next;
 };
 #define L2_HEADER_LEN 0X11
 #endif //FISHNODE_FISHNODE_H

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
 project(fishnode C CXX)
-set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 add_library(fish STATIC IMPORTED)
@@ -12,4 +12,5 @@ add_executable(fishnode src/fishnode.c
         src/smartalloc.c)
 target_link_libraries(fishnode PUBLIC fish)
 add_compile_definitions(L2_IMPL)
+add_compile_definitions(L3_IMPL)
 target_compile_options(fishnode PRIVATE -Wall -Wextra -Wpedantic)

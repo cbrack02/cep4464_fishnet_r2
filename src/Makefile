@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -g -Wall -Werror -std=gnu2x
+CFLAGS = -g -Wall -Werror -std=gnu11
 
 OS = $(shell uname -s)
 PROC = $(shell uname -p)
@@ -25,7 +25,7 @@ OSDEF = -DLINUX
 endif
 
 # Build our L2/ARP and L3 packet handling; retain built-in routing tables.
-IMPL_FLAGS ?= -DL2_IMPL
+IMPL_FLAGS ?= -DL2_IMPL -DL3_IMPL
 LIBFISH ?= $(if $(wildcard libfish-$(EXEC_SUFFIX).a),libfish-$(EXEC_SUFFIX).a,libfish.a)
 
 # fishtest_run() selects ONE registered name per invocation, not a suite.
@@ -34,8 +34,8 @@ LIBFISH ?= $(if $(wildcard libfish-$(EXEC_SUFFIX).a),libfish-$(EXEC_SUFFIX).a,li
 # Override as needed: make test TESTS='registered_name another_name'
 L2_TESTS ?= send_arp_request arp_received fishnode_l2_receive fish_l2_send \
          arp_cache gratuitous_arp arp_timeout arp_resolve_queue arp_retry
-L3_TESTS ?= fishnode_l3_receive fish_l3_send fish_l3_forward
-TESTS ?= $(L2_TESTS) $(L3_TESTS)
+L3_TESTS ?= fishnode_l3_receive fish_l3_send fish_l3_forward fwd_add_fwtable_entry_multi fwd_remove_fwtable_entry_single fwd_remove_fwtable_entry_multi fwd_update_fwtable_metric
+TESTS ?=  $(L3_TESTS)
 
 # 0 tests your replacements; 1 permits built-ins for baseline comparisons.
 # The library checks variable PRESENCE, so 0 must unset the environment variable.

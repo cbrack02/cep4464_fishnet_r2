@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include "smartalloc.h"
 #define DEBUG
 static int noprompt = 0;
@@ -303,19 +304,102 @@ void my_resolve_fnaddr(fnaddr_t addr, arp_resolution_cb cb, void *param)
 #endif
 
 #ifdef L3_IMPL
+struct seen_packet *broadcast_list = NULL;
+struct fw_table_entry *fw_table = NULL;
+
+int search_broadcast_pkt_list(fnaddr_t source, uint32_t pkt_id) {
+   struct seen_packet *curr = broadcast_list;
+   while (curr != NULL) {
+      if (curr->source == source &&
+          curr->packet_id == pkt_id) {
+         /* Already seen. */
+         break;
+          }
+
+      curr = curr->next;
+   }
+
+   if (curr != NULL) {
+      return 1;
+   } else {
+      struct seen_packet *entry = malloc(sizeof(struct seen_packet));
+      entry->source = source;
+      entry->packet_id = pkt_id;
+      entry->next = broadcast_list;
+      broadcast_list = entry;
+      return 0;
+   }
+}
 int my_fishnode_l3_receive(void *l3frame, int len, uint8_t protocol)
 {
+   if (len < 0 || (size_t)len < sizeof(struct fishheader)) {
+      return 0;
+   }
+   struct fishheader *l3header = (struct fishheader*)l3frame;
+   void* l4frame = (uint8_t*)l3frame + sizeof(struct fishheader);
+   if (l3header -> dest == fish_getaddress()) {
+      fish_l4.fish_l4_receive(l4frame, len - sizeof(struct fishheader),l3header -> proto, l3header -> src);
+   }
+   else {
+      //non-local traffic, forward it!
+      void* l3copy = malloc(len);
+      memcpy(l3copy,l3frame,len);
+      struct fishheader *l3header_copy = l3copy;
+      if (l3header_copy -> ttl != 0) {
+         l3header_copy -> ttl = l3header -> ttl - 1;
+      }
+      if (l3header -> dest == ALL_NEIGHBORS) {
+         if (search_broadcast_pkt_list(l3header -> src, l3header -> packet_id) == 1) {
+            //Node is already in the list, don't forward.
+            free(l3header_copy);
+            return 0;
+         }
+         fish_l4.fish_l4_receive(l4frame, len - sizeof(struct fishheader),l3header -> proto, l3header -> src);
+      }
+      if (!(l3header -> src == ALL_NEIGHBORS && l3header -> dest == ALL_NEIGHBORS)) {
+         fish_l3.fish_l3_forward(l3copy, len);
+      }
+      free(l3header_copy);
+   }
    return 0;
 }
 
 int my_fish_l3_send(void *l4frame, int len, fnaddr_t dst_addr,
                uint8_t proto, uint8_t ttl)
 {
+   if (len < 0 || (size_t)len > MTU) {
+      return 0;
+   }
+   int l3len = len + (int)sizeof(struct fishheader);
+   void* l3frame = malloc(l3len);
+   struct fishheader *l3header = (struct fishheader*)l3frame;
+   l3header -> src = fish_getaddress();
+   l3header -> dest = dst_addr;
+   l3header -> proto = proto;
+   l3header -> ttl = (ttl == 0 || ttl > MAX_TTL) ? MAX_TTL : ttl;
+   l3header -> packet_id = fish_next_pktid();
+   memcpy((uint8_t*)l3frame + sizeof(struct fishheader),l4frame,len);
+   fish_l3.fish_l3_forward(l3frame, l3len);
+   free(l3frame);
    return 0;
 }
 
 int my_fish_l3_forward(void *l3frame, int len)
 {
+   if (len < 0 || (size_t)len > MTU || (size_t)len < sizeof(struct fishheader)) {
+      return 0;
+   }
+   struct fishheader *l3header = (struct fishheader*)l3frame;
+   if (l3header -> ttl == 0 && l3header -> dest != fish_getaddress()) {
+      fish_fcmp.send_fcmp_response(l3frame,len,1);
+      return 0;
+   }
+   fnaddr_t dest_addr = fish_fwd.longest_prefix_match(l3header -> dest);
+   if (dest_addr == 0) {
+      fish_fcmp.send_fcmp_response(l3frame,len,2);
+      return 0;
+   }
+   fish_l2.fish_l2_send(l3frame,dest_addr,len,FISHNET);
    return 0;
 }
 
@@ -328,21 +412,99 @@ void my_timed_event(void *param)
 void* my_add_fwtable_entry(fnaddr_t dst, int prefix_length, fnaddr_t next_hop,
                    int metric, char type, void *user_data)
 {
-   return NULL;
+   struct fw_table_entry *entry = malloc(sizeof(struct fw_table_entry));
+   entry->prefix_length = prefix_length;
+   entry->prefix_dest = dst;
+   entry->next_hop = next_hop;
+   entry->metric = metric;
+   entry->type = type;
+   entry->user_data = user_data;
+   entry->next = fw_table;
+   if (fw_table == NULL) {
+      fw_table = entry;
+   }
+   else {
+      entry->next = fw_table;
+      fw_table = entry;
+   }
+   return entry;
 }
 
 void* my_remove_fwtable_entry(void *route_key)
 {
+   struct fw_table_entry *key = (struct fw_table_entry*)route_key;
+   struct fw_table_entry *curr = fw_table;
+   struct fw_table_entry *prev = NULL;
+   while (curr != NULL && curr != key) {
+      prev = curr;
+      curr = curr->next;
+   }
+   if (curr != NULL && curr == key) {
+
+      if (prev == NULL) {
+         fw_table = curr -> next;
+      }
+      else {
+         prev -> next = curr -> next;
+      }
+      void* user_data = curr -> user_data;
+      free(curr);
+      return user_data;
+   }
    return NULL;
 }
 
 int my_update_fwtable_metric(void *route_key, int new_metric)
 {
-   return 0;
+   struct fw_table_entry *key = (struct fw_table_entry*)route_key;
+   struct fw_table_entry *curr = fw_table;
+   while (curr != NULL && curr != key) {
+      curr = curr->next;
+   }
+   if (curr != NULL) {
+      curr -> metric = new_metric;
+      return true;
+   }
+   return false;
+}
+
+void cleanup_fwtable()
+{
+   struct fw_table_entry *curr = fw_table;
+   struct fw_table_entry *prev = NULL;
+   while (curr != NULL) {
+      prev = curr;
+      curr = curr->next;
+      free(prev);
+   }
+   fw_table = NULL;
 }
 
 fnaddr_t my_longest_prefix_match(fnaddr_t addr)
 {
+   struct fw_table_entry *best = NULL;
+   struct fw_table_entry *curr = fw_table;
+   uint32_t address = ntohl(addr);
+   while (curr != NULL) {
+      uint32_t prefix = ntohl(curr -> prefix_dest);
+      uint32_t mask = curr -> prefix_length == 0
+    ? 0
+    : UINT32_MAX << (32 - curr->prefix_length);
+      if ((address & mask) == (prefix & mask)) {
+         if (best == NULL && curr != NULL) {
+            best = curr;
+         }
+         else if (curr->prefix_length > best->prefix_length ||
+           (curr->prefix_length == best->prefix_length &&
+            curr->metric < best->metric)){
+               best = curr;
+         }
+      }
+      curr = curr->next;
+   }
+   if (best != NULL) {
+      return best -> next_hop;
+   }
    return 0;
 }
 #endif
@@ -466,7 +628,9 @@ int main(int argc, char **argv)
       arp_invalidate_entry(entry);
    }
 #endif
+#ifdef L3_IMPL
+   cleanup_fwtable();
+#endif
    fishnet_cleanup();
-
 	return 0;
 }
