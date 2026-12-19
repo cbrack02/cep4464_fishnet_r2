@@ -9,7 +9,7 @@ endif
 
 TARGET = fishnode-$(OS)-$(PROC)
 LIBFISH = $(if $(wildcard libfish-$(OS)-$(PROC).a),libfish-$(OS)-$(PROC).a,libfish.a)
-IMPL_FLAGS ?= -DL2_IMPL -DL3_IMPL
+IMPL_FLAGS ?= -DL2_IMPL
 
 ifeq ($(OS),SunOS)
 OSFLAGS = -DSOLARIS -I/opt/csw/include
